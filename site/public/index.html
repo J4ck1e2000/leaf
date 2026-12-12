@@ -186,7 +186,7 @@
   a:focus-visible, button:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
   code { font: .9em var(--mono); letter-spacing: 0; }
 
-  .page { max-width: 1120px; margin: 0 auto; }
+  .page { position: relative; max-width: 1120px; margin: 0 auto; }
   .card { background: linear-gradient(180deg, var(--surface), var(--surface-2)); box-shadow: var(--raise); border-radius: 18px; }
 
   /* Nav: a floating bar, rounded-xl rather than a pill. */
@@ -269,6 +269,10 @@
     transition: transform .2s var(--ease);
   }
   .gh-stars:hover { transform: translateY(-1px); }
+  @media (max-width: 389px) {
+    nav { gap: 0; }
+    nav .name, nav .opt, nav .opt.heart, .gh-stars { padding-inline: clamp(4px, 12vw - 34px, 10px); }
+  }
   .gh-logo { width: 15px; height: 15px; flex: none; }
   .gh-count { position: relative; display: inline-flex; align-items: center; gap: .35rem; font-variant-numeric: tabular-nums; }
   .gh-particles { position: relative; display: inline-grid; width: 14px; height: 14px; }
@@ -278,6 +282,21 @@
   @keyframes gh-spark {
     from { transform: translate(0, 0) scale(.9); opacity: 1; }
     to { transform: translate(var(--x), var(--y)) scale(.3); opacity: 0; }
+  }
+
+  .site-analytics {
+    position: absolute; top: 12px; right: 0;
+    display: flex; align-items: center; gap: 6px; min-height: 24px;
+    font-size: 12.5px; color: var(--muted); transition: color .2s var(--ease);
+  }
+  .site-analytics:hover { color: var(--ink); }
+  .site-analytics span {
+    display: inline-flex; align-items: center; gap: 4px;
+    font-size: 14px; font-weight: 600; letter-spacing: -.035em; color: var(--ink);
+  }
+  .site-analytics svg { height: .8em; width: auto; }
+  @media (max-width: 1000px) {
+    .site-analytics { top: auto; left: 0; width: fit-content; margin: 12px auto 0; }
   }
 
   /* Hero */
@@ -817,6 +836,10 @@
       <span class="gh-count"><span class="gh-number">GitHub</span><span class="gh-particles" aria-hidden="true"><svg class="gh-star" viewBox="0 0 24 24" stroke-width="2" stroke-linejoin="round"><path d="M12 2.5l2.9 6.1 6.6.9-4.8 4.6 1.2 6.6L12 17.5l-5.9 3.2 1.2-6.6L2.5 9.5l6.6-.9z"/></svg></span></span>
     </a>
   </nav>
+  <a class="site-analytics" href="https://kobbe.io/">
+    Site analytics powered by
+    <span><svg viewBox="10 10 100 101" fill="currentColor" aria-hidden="true"><path d="M10 10H48V45L83 12L108 37L74 71.5H28Q10 71.5 10 53.5Z M10 71H110V111H64L49 96V111H10Z"/></svg>Kobbe</span>
+  </a>
 
   <main>
   <header class="hero">
