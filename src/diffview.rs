@@ -853,14 +853,24 @@ impl Highlights<'_> {
         while self.matches.peek().is_some_and(|(_, m)| m.end() <= byte) {
             self.matches.next();
         }
-        match self.matches.peek() {
-            Some((n, m)) if m.start() < end && Some(*n) == self.current => style
-                .fg(Color::Black)
-                .bg(Color::LightCyan)
-                .add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
-            Some((_, m)) if m.start() < end => style.fg(Color::Black).bg(Color::Yellow),
-            _ => style,
+        let mut painted = style;
+        while let Some((n, hit)) = self.matches.peek() {
+            if hit.start() >= end {
+                break;
+            }
+            if Some(*n) == self.current {
+                return style
+                    .fg(Color::Black)
+                    .bg(Color::LightCyan)
+                    .add_modifier(Modifier::BOLD | Modifier::UNDERLINED);
+            }
+            painted = style.fg(Color::Black).bg(Color::Yellow);
+            if hit.end() >= end {
+                break;
+            }
+            self.matches.next();
         }
+        painted
     }
 }
 
@@ -2595,16 +2605,34 @@ impl App {
         let Some(search) = &mut self.search else {
             return false;
         };
-        let diff = &self.loaded.diff;
         search.step(&self.split, self.cursor, forward);
-        let Some((row, hit)) = search.selected().and_then(|(row, occurrence)| {
-            search
-                .pattern
-                .find_iter(diff.content(row))
-                .nth(occurrence)
-                .map(|hit| (row, hit))
-        }) else {
+        let Some((row, _)) = search.selected() else {
             return true;
+        };
+        if self.split.lines()[self.split.line_of_row[row]].folded {
+            // Unfolding can reorder the two sides. Keep the match number in display order.
+            let target = search.current.take();
+            self.set_folded(self.loaded.diff.rows()[row].file as usize, false);
+            if let Some(search) = &mut self.search {
+                search.current = target;
+            }
+        }
+        self.clear_selection_on_move();
+        self.reveal_match();
+        true
+    }
+
+    fn reveal_match(&mut self) {
+        let Some(search) = &self.search else {
+            return;
+        };
+        let Some((row, occurrence)) = search.selected() else {
+            return;
+        };
+        let diff = &self.loaded.diff;
+        let text = diff.content(row);
+        let Some(hit) = search.pattern.find_iter(text).nth(occurrence) else {
+            return;
         };
         let (start, end) = (hit.start(), hit.end());
         let side = if diff.rows()[row].kind == RowKind::Removed {
@@ -2612,10 +2640,6 @@ impl App {
         } else {
             Side::New
         };
-        if self.split.lines()[self.split.line_of_row[row]].folded {
-            self.set_folded(diff.rows()[row].file as usize, false);
-        }
-        self.clear_selection_on_move();
         self.cursor = self.split.line_of_row[row];
         let mut screen = self.screen_line(self.cursor);
         if let Some(wrap) = &self.wrapped {
@@ -2626,7 +2650,6 @@ impl App {
             let (old, new) = self.layout.pane_widths(self.view.width);
             let pane = if side == Side::Old { old } else { new };
             let room = (pane as usize).saturating_sub(self.layout.gutter(self.number_width()));
-            let text = self.loaded.diff.content(row);
             let right = cells(&text[..end]);
             if self.left > 0 || right > room {
                 let left = cells(&text[..start]);
@@ -2638,7 +2661,6 @@ impl App {
         self.scroll = screen
             .saturating_sub(self.view.height as usize / 2)
             .min(self.max_scroll());
-        true
     }
 
     fn show_files(&mut self) {
@@ -2938,6 +2960,11 @@ impl App {
         let row_of =
             |split: &Split, line: usize| split.lines().get(line).and_then(|l| l.focus_row());
         let cursor = self.current_row();
+        let on_match = self
+            .search
+            .as_ref()
+            .and_then(Search::selected)
+            .is_some_and(|(row, _)| Some(row) == cursor);
         let selection = self.selection.and_then(|line| row_of(&self.split, line));
         let focus = self
             .focus
@@ -2964,6 +2991,7 @@ impl App {
         self.update_wrap();
         match self.focus {
             Some((first, last)) => self.follow_focus(first, last),
+            None if on_match && self.split.lines()[self.cursor].is_content() => self.reveal_match(),
             None => self.follow_cursor(),
         }
     }
@@ -6241,6 +6269,57 @@ diff --git a/a.rs b/a.rs
     }
 
     #[test]
+    fn find_enters_a_folded_file_in_split_display_order() {
+        let patch = "\
+--- a/a
++++ b/a
+@@ -1,4 +1,4 @@
+-let hit_total = sum(items);
++hit first
++let hit_total = sum(items);
+ context
+-let hit_total = sum(items);
+-hit last
++let hit_total = sum(items);
+";
+        let mut app = App::new(loaded(patch), Options::default());
+        app.set_folded(0, true);
+        type_text(&mut app, "/hit");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(
+            app.loaded.diff.content(app.current_row().unwrap()),
+            "hit first"
+        );
+        assert!(draw(&mut app, 81, 10).contains("1/6"));
+
+        app.set_folded(0, true);
+        type_text(&mut app, "N");
+        assert_eq!(
+            app.loaded.diff.content(app.current_row().unwrap()),
+            "hit last"
+        );
+        assert!(draw(&mut app, 81, 10).contains("6/6"));
+    }
+
+    #[test]
+    fn find_underlines_either_match_in_one_grapheme() {
+        let patch = "--- a/a\n+++ b/a\n@@ -1 +1 @@\n e\u{301}\u{301}\n";
+        let mut app = App::new(loaded(patch), Options::default());
+        let mut terminal = Terminal::new(TestBackend::new(81, 6)).unwrap();
+        type_text(&mut app, "/\u{301}");
+        press(&mut app, KeyCode::Enter);
+        for position in ["1/2", "2/2"] {
+            assert!(draw(&mut app, 81, 6).contains(position));
+            terminal.draw(|f| app.draw(f)).unwrap();
+            let cell = &terminal.backend().buffer()[(5, 2)];
+            assert_eq!(cell.symbol(), "e\u{301}\u{301}");
+            assert_eq!(cell.bg, Color::LightCyan);
+            assert!(cell.modifier.contains(Modifier::UNDERLINED));
+            type_text(&mut app, "n");
+        }
+    }
+
+    #[test]
     fn find_highlights_every_occurrence_but_counts_shared_context_once() {
         let patch = "--- a/a\n+++ b/a\n@@ -1,2 +1,2 @@\n aA aa\n-aa\n+AA\n";
         let mut app = App::new(loaded(patch), Options::default());
@@ -6294,6 +6373,29 @@ diff --git a/a.rs b/a.rs
             background: true,
         });
         assert!(draw(&mut app, 80, 12).contains("1/2"));
+    }
+
+    #[test]
+    fn find_keeps_the_selected_continuation_visible_until_the_cursor_moves_away() {
+        let patch = big_patch(2).replace("line 1", &format!("HIT{}HIT", "x".repeat(400)));
+        let mut app = App::new(loaded(&patch), Options::default());
+        draw(&mut app, 81, 6);
+        type_text(&mut app, "W/hit");
+        press(&mut app, KeyCode::Enter);
+        type_text(&mut app, "n");
+        for _ in 0..2 {
+            type_text(&mut app, "i");
+            let screen = draw(&mut app, 81, 6);
+            assert!(
+                screen.contains("2/2") && screen.contains("xHIT"),
+                "{screen}"
+            );
+        }
+        type_text(&mut app, "ji");
+        assert_eq!(
+            app.loaded.diff.content(app.current_row().unwrap()),
+            "line 2"
+        );
     }
 
     #[test]
